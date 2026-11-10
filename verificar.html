@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="es-AR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Verificador AMUCLISARA</title>
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#35373c">
+<link rel="manifest" href="manifest-verificador.json">
+<link rel="icon" href="icono-192.png">
+<link rel="apple-touch-icon" href="icono-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Verificar socio">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sora:wght@500;600;700&family=Figtree:wght@400;500;600&family=JetBrains+Mono:wght@500&display=swap">
+<link rel="stylesheet" href="estilos.css">
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <img src="logo.svg" alt="Logo AMUCLISARA">
+    <div><h1>Verificador de socios</h1><p>Para comercios adheridos a AMUCLISARA</p></div>
+  </header>
+
+  <section class="panel">
+    <div class="cam" id="cam" hidden>
+      <video id="video" playsinline muted></video>
+      <div class="marco" aria-hidden="true"></div>
+      <button class="cerrar" id="cerrar" type="button">Cerrar cámara</button>
+    </div>
+    <button class="btn" id="escanear" type="button">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><rect x="7" y="7" width="10" height="10" rx="1"/></svg>
+      Escanear credencial
+    </button>
+    <label class="btn sec" for="foto">
+      Sacar foto del QR (si la cámara no abre)
+      <input type="file" id="foto" accept="image/*" capture="environment">
+    </label>
+    <details>
+      <summary>Pegar código manualmente</summary>
+      <div style="display:flex;flex-direction:column;gap:8px;margin-top:10px">
+        <textarea id="codigo" aria-label="Código de la credencial" placeholder="AMU2.…"></textarea>
+        <button class="btn sec" id="verificar" type="button">Verificar código</button>
+      </div>
+    </details>
+  </section>
+
+  <div id="resultado" aria-live="polite"></div>
+
+  <div class="sync"><span id="sync-txt">Buscando lista de bajas…</span><span>Funciona sin conexión</span></div>
+  <p class="note" id="aviso-config" hidden>Falta configurar la clave pública en config.js.</p>
+</div>
+
+<script src="config.js"></script>
+<script src="comun.js"></script>
+<script src="lib/jsQR.js"></script>
+<script>
+(function () {
+  const $ = id => document.getElementById(id);
+  let bajas = AMU.leerBajas();
+  if (!(window.AMU_CONFIG || {}).clavePublica) $("aviso-config").hidden = false;
+
+  function pintarSync() {
+    $("sync-txt").textContent = bajas
+      ? "Bajas actualizadas: " + AMU.fmtFechaHora(bajas.actualizado)
+      : "Sin lista de bajas todavía (conectate una vez)";
+  }
+  async function refrescar() { bajas = (await AMU.actualizarBajas()) || bajas; pintarSync(); }
+  pintarSync(); refrescar();
+  setInterval(() => { if (navigator.onLine) refrescar(); }, 5 * 60 * 1000);
+  addEventListener("online", refrescar);
+
+  const ICON = {
+    ok:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m7.5 12.5 3 3 6-6.5"/></svg>',
+    bad:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m8.5 8.5 7 7m0-7-7 7"/></svg>',
+    warn:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 7v6m0 3.5v.5"/></svg>'
+  };
+
+  function pintar(r) {
+    const el = $("resultado"); el.innerHTML = "";
+    const box = document.createElement("div"); box.className = "result " + r.estado;
+    box.innerHTML = '<div class="verdict">' + ICON[r.estado] + '<span></span></div>';
+    box.querySelector(".verdict span").textContent = r.titulo;
+    if (r.datos) {
+      const p = document.createElement("p"); p.className = "who"; p.textContent = r.datos.n; box.appendChild(p);
+      const dl = document.createElement("dl");
+      [["DNI", "termina en " + r.datos.d], ["Tipo", AMU.TIPOS[r.datos.t] || "—"], ["N° socio", r.datos.i]].forEach(([k, v]) => {
+        const dt = document.createElement("dt"); dt.textContent = k;
+        const dd = document.createElement("dd"); dd.textContent = v; dl.append(dt, dd);
+      });
+      box.appendChild(dl);
+    }
+    const c = document.createElement("p"); c.className = "check"; c.textContent = r.detalle; box.appendChild(c);
+    el.appendChild(box);
+    el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+
+  async function evaluar(texto) {
+    const v = await AMU.verificarToken(texto);
+    if (!v.valida) {
+      if (v.motivo === "formato") return pintar({ estado: "bad", titulo: "No es una credencial AMUCLISARA", detalle: "El código no tiene el formato de la mutual." });
+      if (v.motivo === "sin_clave") return pintar({ estado: "warn", titulo: "Verificador sin configurar", detalle: "Falta cargar la clave pública de la mutual en config.js." });
+      return pintar({ estado: "bad", titulo: "Credencial falsa o modificada", detalle: "La firma de la mutual no coincide. No apliques el beneficio." });
+    }
+    if (bajas && bajas.bajas.includes(v.datos.i))
+      return pintar({ estado: "bad", titulo: "Socio inactivo", datos: v.datos, detalle: "Esta persona fue dada de baja. No apliques el beneficio." });
+    pintar({ estado: "ok", titulo: "Socio activo", datos: v.datos,
+      detalle: "Pedí el DNI físico y confirmá que el nombre coincida y que el número termine en " + v.datos.d + "." });
+  }
+
+  /* --------- Cámara en vivo --------- */
+  let stream = null, corriendo = false;
+  const video = $("video"), lienzo = document.createElement("canvas"), ctx = lienzo.getContext("2d", { willReadFrequently: true });
+  const detector = ("BarcodeDetector" in window) ? new BarcodeDetector({ formats: ["qr_code"] }) : null;
+
+  async function abrirCamara() {
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false });
+    } catch (e) {
+      return pintar({ estado: "warn", titulo: "No se pudo abrir la cámara", detalle: "Dale permiso de cámara al navegador o usá \"Sacar foto del QR\"." });
+    }
+    $("resultado").innerHTML = "";
+    video.srcObject = stream; await video.play();
+    $("cam").hidden = false; $("escanear").hidden = true;
+    corriendo = true; buscar();
+  }
+  function cerrarCamara() {
+    corriendo = false;
+    if (stream) stream.getTracks().forEach(t => t.stop());
+    stream = null; $("cam").hidden = true; $("escanear").hidden = false;
+  }
+  async function buscar() {
+    if (!corriendo) return;
+    let texto = null;
+    if (video.readyState >= 2) {
+      try {
+        if (detector) {
+          const r = await detector.detect(video);
+          if (r.length) texto = r[0].rawValue;
+        } else {
+          const w = video.videoWidth, h = video.videoHeight, k = Math.min(1, 720 / Math.max(w, h));
+          lienzo.width = Math.round(w * k); lienzo.height = Math.round(h * k);
+          ctx.drawImage(video, 0, 0, lienzo.width, lienzo.height);
+          const px = ctx.getImageData(0, 0, lienzo.width, lienzo.height);
+          const r = jsQR(px.data, lienzo.width, lienzo.height, { inversionAttempts: "dontInvert" });
+          if (r) texto = r.data;
+        }
+      } catch (e) {}
+    }
+    if (texto) { cerrarCamara(); if (navigator.vibrate) navigator.vibrate(80); evaluar(texto); return; }
+    setTimeout(buscar, 180);
+  }
+  $("escanear").onclick = abrirCamara;
+  $("cerrar").onclick = cerrarCamara;
+
+  /* --------- Foto --------- */
+  $("foto").addEventListener("change", e => {
+    const f = e.target.files && e.target.files[0]; if (!f) return;
+    const img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, 1400 / Math.max(img.width, img.height));
+      lienzo.width = Math.round(img.width * k); lienzo.height = Math.round(img.height * k);
+      ctx.drawImage(img, 0, 0, lienzo.width, lienzo.height);
+      const r = jsQR(ctx.getImageData(0, 0, lienzo.width, lienzo.height).data, lienzo.width, lienzo.height, { inversionAttempts: "attemptBoth" });
+      URL.revokeObjectURL(img.src); e.target.value = "";
+      if (r && r.data) evaluar(r.data);
+      else pintar({ estado: "warn", titulo: "No se encontró un QR", detalle: "Sacá la foto de nuevo, más cerca y con el código completo dentro del cuadro." });
+    };
+    img.src = URL.createObjectURL(f);
+  });
+
+  $("verificar").onclick = () => evaluar($("codigo").value);
+  AMU.registrarSW();
+})();
+</script>
+</body>
+</html>

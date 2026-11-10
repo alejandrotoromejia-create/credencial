@@ -1,0 +1,15 @@
+{
+  "name": "Verificador AMUCLISARA",
+  "short_name": "Verificar socio",
+  "description": "Verificación de socios de AMUCLISARA para comercios adheridos",
+  "start_url": "./verificar.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f3f3f1",
+  "theme_color": "#35373c",
+  "lang": "es-AR",
+  "icons": [
+    { "src": "icono-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icono-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

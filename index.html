@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="es-AR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Credencial AMUCLISARA</title>
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#35373c">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icono-192.png">
+<link rel="apple-touch-icon" href="icono-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="AMUCLISARA">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sora:wght@500;600;700&family=Figtree:wght@400;500;600&family=JetBrains+Mono:wght@500&display=swap">
+<link rel="stylesheet" href="estilos.css">
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <img src="logo.svg" alt="Logo AMUCLISARA">
+    <div><h1>AMUCLISARA</h1><p>Mutual Clínica San Rafael · Beneficios</p></div>
+  </header>
+
+  <!-- Sin credencial cargada -->
+  <section class="panel" id="vacio" hidden>
+    <h2>Abrí el link que te envió la mutual</h2>
+    <p class="note">Tu credencial llega por WhatsApp o email. Tocá ese link desde este teléfono y la credencial queda guardada acá.</p>
+  </section>
+
+  <!-- Link dañado -->
+  <section class="panel" id="invalida" hidden>
+    <h2>Este link no es válido</h2>
+    <p class="note">Puede haberse cortado al copiarlo. Abrilo de nuevo desde el mensaje original o pedile a la mutual que te lo reenvíe.</p>
+  </section>
+
+  <article class="card" id="card" aria-label="Credencial digital" hidden>
+    <div class="stripe"><i></i><i></i><i></i><i></i><i></i></div>
+    <div class="card-in">
+      <div class="card-top">
+        <img src="logo.svg" alt="">
+        <div><div class="org">AMUCLISARA</div><div class="sub">Credencial de socio</div></div>
+        <span class="badge" id="c-tipo"></span>
+      </div>
+      <p class="name" id="c-nombre"></p>
+      <dl class="fields">
+        <div><dt>DNI</dt><dd id="c-dni"></dd></div>
+        <div><dt>N° de socio</dt><dd id="c-id"></dd></div>
+        <div><dt>Emitida</dt><dd id="c-fecha"></dd></div>
+        <div><dt>Estado</dt><dd class="est"><span class="dot unk" id="c-dot"></span><span id="c-est">Activo</span></dd></div>
+      </dl>
+      <div class="qrbox">
+        <div class="qr" id="qr" role="img" aria-label="Código QR de la credencial"></div>
+        <small>Mostrá este código en el comercio adherido junto con tu DNI</small>
+      </div>
+    </div>
+  </article>
+
+  <p class="note" id="ayuda" hidden>Para tenerla a mano, agregá esta página a la pantalla de inicio desde el menú del navegador. Funciona sin internet.</p>
+</div>
+
+<script src="config.js"></script>
+<script src="comun.js"></script>
+<script src="lib/qrcode.js"></script>
+<script>
+(async function () {
+  const $ = id => document.getElementById(id);
+  const CLAVE = "amu_credencial_v1";
+  const fmtDni = d => String(d).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+  const fmtFecha = f => String(f || "").split("-").reverse().join("/");
+
+  // 1) El link trae "#<código>~<dni>". Si llega uno nuevo, se guarda en el teléfono.
+  let crudo = decodeURIComponent((location.hash || "").slice(1));
+  if (crudo) { try { localStorage.setItem(CLAVE, crudo); } catch (e) {} }
+  else { try { crudo = localStorage.getItem(CLAVE) || ""; } catch (e) {} }
+
+  if (!crudo) { $("vacio").hidden = false; AMU.registrarSW(); return; }
+
+  const [token, dni] = crudo.split("~");
+  const r = await AMU.verificarToken(token);
+  if (!r.valida && r.motivo !== "sin_clave") { $("invalida").hidden = false; AMU.registrarSW(); return; }
+
+  // Si la clave pública aún no está configurada se muestra igual (modo instalación)
+  let d = r.datos;
+  if (!d) { try { d = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(token.split(".")[1].replace(/-/g,"+").replace(/_/g,"/")), c => c.charCodeAt(0)))); } catch (e) { $("invalida").hidden = false; return; } }
+
+  $("c-nombre").textContent = d.n;
+  $("c-dni").textContent = dni ? fmtDni(dni) : "•••• " + d.d;
+  $("c-id").textContent = d.i;
+  $("c-fecha").textContent = fmtFecha(d.f);
+  const b = $("c-tipo"); b.textContent = AMU.TIPOS[d.t] || ""; b.className = "badge " + d.t;
+
+  const qr = qrcode(0, "L");
+  qr.addData(token, "Byte"); qr.make();
+  $("qr").innerHTML = qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
+
+  $("card").hidden = false; $("ayuda").hidden = false;
+
+  function pintarEstado(lista) {
+    if (!lista) { $("c-dot").className = "dot unk"; $("c-est").textContent = "Activo"; return; }
+    const baja = lista.bajas.includes(d.i);
+    $("c-dot").className = "dot" + (baja ? " off" : "");
+    $("c-est").textContent = baja ? "Inactivo" : "Activo";
+  }
+  pintarEstado(AMU.leerBajas());
+  pintarEstado(await AMU.actualizarBajas());
+  AMU.registrarSW();
+})();
+</script>
+</body>
+</html>
